@@ -47,6 +47,24 @@ def check_solved(model, study_name: Optional[str]) -> dict:
     return result
 
 
+def study_label(model, study_name: Optional[str]) -> Optional[str]:
+    """
+    Return the name that MPh solves by.
+
+    study_create returns a tag such as "std1", but MPh selects a study by its
+    label, such as "Study 1". A tag maps to the label of that study. Any other
+    name (a label) stays the same.
+    """
+    if study_name is None:
+        return None
+    try:
+        if study_name in [str(t) for t in model.java.study().tags()]:
+            return str(model.java.study(study_name).label())
+    except Exception:
+        pass
+    return study_name
+
+
 STUDY_STEPS = {"Stationary": "stat", "Transient": "time"}
 
 
@@ -297,7 +315,7 @@ def register_study_tools(mcp: FastMCP) -> None:
         Solve a study (synchronous by default).
         
         Args:
-            study_name: Study to solve (None for all studies)
+            study_name: Study tag (e.g. "std1") or label (e.g. "Study 1"). None solves all studies.
             model_name: Model name (default: current model)
             wait: If True, wait for completion; if False, return immediately
             timeout: Maximum wait time in seconds (only used if wait=True)
@@ -318,6 +336,7 @@ def register_study_tools(mcp: FastMCP) -> None:
                 "error": "Another solving operation is in progress. Use study_get_progress to check status."
             }
         
+        study_name = study_label(model, study_name)
         try:
             if wait:
                 model.solve(study_name)
@@ -350,7 +369,7 @@ def register_study_tools(mcp: FastMCP) -> None:
         Use study_get_progress to monitor progress and study_cancel to stop.
         
         Args:
-            study_name: Study to solve (None for all studies)
+            study_name: Study tag (e.g. "std1") or label (e.g. "Study 1"). None solves all studies.
             model_name: Model name (default: current model)
         
         Returns:

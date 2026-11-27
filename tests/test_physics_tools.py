@@ -11,7 +11,7 @@ from src.tools.physics import (add_boundary_feature, add_coupling, add_physics, 
 from src.tools.geometry import add_feature
 from src.tools.mesh import add_mesh_feature, mesh_counts, mesh_quality, set_element_sizes
 from src.tools.results import add_dataset, add_plot, clear_plots, evaluate_stat, export_plot_image
-from src.tools.study import check_solved, configure_solver, configure_step, create_study
+from src.tools.study import check_solved, configure_solver, configure_step, create_study, study_label
 from tests.mocks import FakeComponent, FakeMeshSeq, FakeModel, FakeTagList
 
 
@@ -236,6 +236,16 @@ def test_solve_with_computed_solution_is_a_success():
 def test_solve_with_no_solutions_at_all_is_a_failure():
     comp = FakeComponent("comp1", {})
     assert check_solved(FakeModel([comp]), None)["success"] is False
+
+
+def test_study_label_maps_a_tag_to_the_label_that_mph_solves_by():
+    model = FakeModel([FakeComponent("comp1", {})])
+    create_study(model)
+    create_study(model)
+    assert study_label(model, "std1") == "Study 1"
+    assert study_label(model, "std2") == "Study 2"
+    assert study_label(model, "Study 2") == "Study 2"  # a label stays the same
+    assert study_label(model, None) is None
 
 
 # Domain list
