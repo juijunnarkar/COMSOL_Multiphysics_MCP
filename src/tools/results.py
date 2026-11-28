@@ -194,6 +194,133 @@ def export_plot_image(model, plot_group: str, file_path: str, width: int = 1400,
     return {"success": True, "plot_group": plot_group, "file": str(file_path)}
 
 
+PLANES = {"x": "yz", "y": "zx", "z": "xy"}
+
+
+def plane_integral(model, axis: str, position: str, expressions: Sequence[str], dataset: Optional[str] = None) -> dict:
+    """
+    Integrate expressions over a cut plane normal to x, y, or z (3D models only).
+
+    The plane can lie inside the domains, so it measures the flow through any
+    cross-section, not only through a geometry face. Example: the flow in one
+    channel is the integral of u * (y > y0) * (y < y1) on an x plane. The
+    function removes its cut plane and its numerical node after it reads the values.
+    """
+    if axis not in PLANES:
+        return {"success": False, "error": f"Unknown axis: {axis}. Use one of {sorted(PLANES)}."}
+    exprs = [expressions] if isinstance(expressions, str) else list(expressions)
+    if not exprs:
+        return {"success": False, "error": "Give one or more expressions."}
+    if _space_dimension(model) != 3:
+        return {"success": False, "error": "plane_integral needs a 3D model."}
+    res = model.java.result()
+    ds_tag = _free_tag({str(t) for t in res.dataset().tags()}, "cpl_int")
+    num_tag = _free_tag({str(t) for t in res.numerical().tags()}, "int_plane")
+    try:
+        cut = res.dataset().create(ds_tag, "CutPlane")
+        try:
+            if dataset:
+                cut.set("data", dataset)
+            cut.set("quickplane", PLANES[axis])
+            cut.set(f"quick{axis}", str(position))
+            node = res.numerical().create(num_tag, "IntSurface")
+            try:
+                node.set("data", ds_tag)
+                node.set("expr", exprs)
+                values = [float(row[0]) for row in node.getReal()]
+            finally:
+                res.numerical().remove(num_tag)
+        finally:
+            res.dataset().remove(ds_tag)
+    except Exception as e:
+        return {"success": False, "error": f"Failed to integrate on the {axis} plane at {position}: {str(e).strip().splitlines()[0]}"}
+    return {"success": True, "axis": axis, "position": str(position), "expressions": exprs, "values": values}
+
+
+def _free_tag(existing: set, base: str) -> str:
+    i = 1
+    while f"{base}{i}" in existing:
+        i += 1
+    return f"{base}{i}"
+
+
+def _sweep_output(model, spec: dict, dataset: Optional[str]) -> float:
+    """One sweep output. 'minus_entities' gives a difference, for example the pressure drop between two faces."""
+    def stat(entities):
+        r = evaluate_stat(model, spec.get("operation", "average"), spec["expression"], spec.get("entity_type", "boundary"),
+                          entities, spec.get("unit"), dataset)
+        if not r["success"]:
+            raise ValueError(r["error"])
+        return r["value"]
+    value = stat(spec["entities"])
+    if spec.get("minus_entities"):
+        value -= stat(spec["minus_entities"])
+    return value
+
+
+def sweep_to_csv(
+    model,
+    study: str,
+    parameter: str,
+    values: Sequence,
+    outputs: Sequence[dict],
+    file_path: str,
+    unit: Optional[str] = None,
+    dataset: Optional[str] = None,
+    stop_on_error: bool = False,
+) -> dict:
+    """
+    For each parameter value: set the parameter, solve the study, evaluate the outputs, write one CSV row.
+
+    Each output is a dict with "name", "expression", "entities", and optional "operation" (default
+    "average"), "entity_type" (default "boundary"), "unit", and "minus_entities". With "minus_entities",
+    the value is the statistic on "entities" minus the statistic on "minus_entities".
+
+    The function writes the CSV again after each row, so the rows already done stay on disk if a later
+    solve fails. Each solve starts from the initial values of the study, not from the solve before.
+    """
+    import csv
+    import time
+
+    from .study import study_label
+
+    names = [o.get("name") for o in outputs]
+    if not names or any(not n for n in names) or len(set(names)) != len(names):
+        return {"success": False, "error": "Each output needs a unique 'name'."}
+    if any("expression" not in o or "entities" not in o for o in outputs):
+        return {"success": False, "error": "Each output needs 'expression' and 'entities'."}
+    if not values:
+        return {"success": False, "error": "Give one or more parameter values."}
+    path = Path(file_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = [parameter, *names, "solve_s", "status", "error"]
+    label = study_label(model, study)
+    rows = []
+    for v in values:
+        row = {parameter: v, "status": "ok", "error": ""}
+        start = time.time()
+        try:
+            model.parameter(parameter, f"{v}[{unit}]" if unit else str(v))
+            model.solve(label)
+            row["solve_s"] = round(time.time() - start, 2)
+            for o in outputs:
+                row[o["name"]] = _sweep_output(model, o, dataset)
+        except Exception as e:
+            row.setdefault("solve_s", round(time.time() - start, 2))
+            row["status"] = "failed"
+            row["error"] = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+        rows.append(row)
+        with path.open("w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+        if row["status"] == "failed" and stop_on_error:
+            break
+    failed = [r[parameter] for r in rows if r["status"] == "failed"]
+    return {"success": not failed, "file_path": str(path), "rows": rows, "failed_values": failed,
+            "not_run": list(values)[len(rows):]}
+
+
 def register_results_tools(mcp: FastMCP) -> None:
     """Register results tools with the MCP server."""
     
@@ -644,3 +771,77 @@ def register_results_tools(mcp: FastMCP) -> None:
             }
         except Exception as e:
             return {"success": False, "error": f"Failed to list plots: {str(e)}"}
+
+    @mcp.tool()
+    def results_plane_integral(
+        axis: str,
+        position: str,
+        expressions: Union[str, Sequence[str]],
+        dataset: Optional[str] = None,
+        model_name: Optional[str] = None
+    ) -> dict:
+        """
+        Integrate expressions over a cut plane normal to x, y, or z in a 3D model.
+
+        Use it for the flow through a cross-section inside the domains, for example
+        the flow of one channel: axis "x", position "0.05[m]",
+        expressions ["u*(y>0[m])*(y<1.5e-3[m])"]. For an average, also integrate the
+        same mask and divide.
+
+        Args:
+            axis: "x", "y", or "z" (the plane normal)
+            position: Plane position, with a unit, e.g. "50[mm]"
+            expressions: One expression or a list
+            dataset: Solution dataset (default: the default dataset)
+            model_name: Model name (default: current model)
+
+        Returns:
+            One value per expression
+        """
+        model = session_manager.get_model(model_name)
+        if model is None:
+            return {"success": False, "error": f"Model not found: {model_name or 'no current model'}"}
+        return plane_integral(model, axis, position, expressions, dataset)
+
+    @mcp.tool()
+    def results_sweep_to_csv(
+        study: str,
+        parameter: str,
+        values: list,
+        outputs: list[dict],
+        file_path: str,
+        unit: Optional[str] = None,
+        dataset: Optional[str] = None,
+        stop_on_error: bool = False,
+        model_name: Optional[str] = None
+    ) -> dict:
+        """
+        Solve a study once for each parameter value and write the outputs to one CSV file.
+
+        Each output: {"name", "expression", "entities", "operation" ("max", "min",
+        "average", or "integral", default "average"), "entity_type" ("domain" or
+        "boundary", default "boundary"), "unit", "minus_entities"}. With
+        "minus_entities" the output is a difference, for example the pressure drop:
+        {"name": "dp", "expression": "p", "entities": [1], "minus_entities": [9], "unit": "Pa"}.
+
+        Each solve starts from the study's initial values. The CSV is written again
+        after each row, so finished rows stay if a later solve fails.
+
+        Args:
+            study: Study tag (e.g. "std1") or label
+            parameter: Global parameter name
+            values: Parameter values
+            outputs: Output definitions (see above)
+            file_path: CSV file path
+            unit: Unit of the parameter values, e.g. "mm"
+            dataset: Dataset for the outputs (default: the default dataset)
+            stop_on_error: Stop at the first failed value (default: go on)
+            model_name: Model name (default: current model)
+
+        Returns:
+            The rows, the failed values, and the values not run
+        """
+        model = session_manager.get_model(model_name)
+        if model is None:
+            return {"success": False, "error": f"Model not found: {model_name or 'no current model'}"}
+        return sweep_to_csv(model, study, parameter, values, outputs, file_path, unit, dataset, stop_on_error)

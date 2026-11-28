@@ -387,9 +387,13 @@ class FakeStudyStep:
 
 
 class FakeStudy:
-    def __init__(self):
+    def __init__(self, label="Study 1"):
         self.steps = {}
         self.step_nodes = {}
+        self._label = label
+
+    def label(self):
+        return self._label
 
     def create(self, tag, stype):
         self.steps[tag] = stype
@@ -527,7 +531,8 @@ class FakeNumerical:
         self.values[name] = value
 
     def getReal(self):
-        return [[self._value]]
+        # One row per expression, as COMSOL returns.
+        return [[self._value] for _ in self.values.get("expr", [None])]
 
 
 class FakePlotSelection:
@@ -639,7 +644,7 @@ class FakeJavaModel:
         return self._result
 
     def _create_study(self, tag):
-        self.studies[tag] = FakeStudy()
+        self.studies[tag] = FakeStudy(f"Study {len(self.studies) + 1}")
         return self.studies[tag]
 
     def study(self, tag=None):

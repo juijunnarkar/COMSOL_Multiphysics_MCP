@@ -69,7 +69,7 @@ ARES-Sim BO  ──>  comsol_bridge  ──>  MPh layer (same connection)
 
 ## Tool Reference
 
-The server registers 105 MCP tools. `tests/test_readme_tools.py` checks
+The server registers 107 MCP tools. `tests/test_readme_tools.py` checks
 that this table lists every registered tool and no other tool. Each tool's
 docstring gives its parameters.
 
@@ -84,7 +84,7 @@ docstring gives its parameters.
 | Reactor mesh (FCCVD defaults) | `mesh_reactor_2d`, `mesh_reactor_3d` |
 | Study | `study_list`, `study_create`, `study_configure_step`, `study_configure_solver`, `study_solve`, `study_solve_async`, `study_get_progress`, `study_cancel`, `study_wait`, `solutions_list`, `datasets_list` |
 | Solver setup | `solver_segregated_reactor`, `solver_fully_coupled`, `solver_parametric_sweep`, `solver_convergence_monitor`, `solver_diagnostics` |
-| Results | `results_evaluate`, `results_stat`, `results_global_evaluate`, `results_inner_values`, `results_outer_values`, `results_export_data`, `results_export_image`, `results_exports_list`, `results_plots_list`, `results_dataset_add`, `results_plot_add`, `results_plot_image`, `results_plots_clear` |
+| Results | `results_evaluate`, `results_stat`, `results_global_evaluate`, `results_inner_values`, `results_outer_values`, `results_export_data`, `results_export_image`, `results_exports_list`, `results_plots_list`, `results_dataset_add`, `results_plot_add`, `results_plot_image`, `results_plots_clear`, `results_plane_integral`, `results_sweep_to_csv` |
 | Documentation | `docs_get`, `docs_list`, `physics_get_guide`, `troubleshoot`, `modeling_best_practices`, `pdf_search`, `pdf_search_status`, `pdf_list_modules` |
 
 ### Workflow scripts (not MCP tools yet)
