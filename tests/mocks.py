@@ -531,7 +531,8 @@ class FakeNumerical:
         self.values[name] = value
 
     def getReal(self):
-        return [[self._value]]
+        # One row per expression, as COMSOL returns.
+        return [[self._value] for _ in self.values.get("expr", [None])]
 
 
 class FakePlotSelection:
